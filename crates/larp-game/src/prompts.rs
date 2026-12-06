@@ -273,6 +273,12 @@ fn labels_for(
 
 /// The bound special key (`0x01..=0x06` mouse buttons, or `0x20` Spacebar) when a prompt
 /// maps to a single control, so [`key_caps`] draws a crisp vector icon instead of text.
+///
+/// Follows the same primary-first invariant as [`use_bound_keys`] and [`labels_for`]:
+/// `bound` lists each control's keys primary-first, so we inspect the first labelable key
+/// (skipping unlabeled keys such as mouse-wheel codes). When a keyboard key is primary before
+/// a secondary mouse/Space binding (e.g. `[b'C', 0x05]`), returning `None` lets [`labels_for`]
+/// render the primary keyboard cap rather than overriding it with a secondary icon.
 fn vector_icon_for(bound: Option<&[(PadControl, Vec<u8>)]>, controls: &[PadControl]) -> Option<u8> {
     let [control] = controls else {
         return None;
@@ -1352,5 +1358,65 @@ mod tests {
             }
         }
         assert_eq!(key_label(0x14), Some("Caps"));
+    }
+
+    #[test]
+    fn vector_icon_for_covers_multi_binding_and_edge_states() {
+        use super::{labels_for, vector_icon_for};
+
+        let bound = vec![
+            // Primary keyboard key before secondary Mouse4/Space: primary keyboard cap wins.
+            (PadControl::X, vec![b'C', 0x05]),
+            (PadControl::A, vec![b'E', 0x20]),
+            // Primary Mouse4/Space before secondary keyboard key: vector icon wins.
+            (PadControl::Y, vec![0x05, b'C']),
+            (PadControl::B, vec![0x20, b'E']),
+            // Unlabeled key (e.g. wheel/unknown) before Mouse4 is skipped, matching labels_for.
+            (PadControl::LeftShoulder, vec![0xFF, 0x05]),
+            // Only unlabeled or empty bindings yield None.
+            (PadControl::RightShoulder, vec![0xFF]),
+            (PadControl::LeftTrigger, vec![]),
+        ];
+
+        assert_eq!(vector_icon_for(Some(&bound), &[PadControl::X]), None);
+        assert_eq!(labels_for(Some(&bound), &[PadControl::X]), Some(vec!["C"]));
+
+        assert_eq!(vector_icon_for(Some(&bound), &[PadControl::A]), None);
+        assert_eq!(labels_for(Some(&bound), &[PadControl::A]), Some(vec!["E"]));
+
+        assert_eq!(vector_icon_for(Some(&bound), &[PadControl::Y]), Some(0x05));
+        assert_eq!(vector_icon_for(Some(&bound), &[PadControl::B]), Some(0x20));
+
+        assert_eq!(
+            vector_icon_for(Some(&bound), &[PadControl::LeftShoulder]),
+            Some(0x05)
+        );
+        assert_eq!(
+            labels_for(Some(&bound), &[PadControl::LeftShoulder]),
+            Some(vec!["M4"])
+        );
+
+        assert_eq!(
+            vector_icon_for(Some(&bound), &[PadControl::RightShoulder]),
+            None
+        );
+        assert_eq!(
+            vector_icon_for(Some(&bound), &[PadControl::LeftTrigger]),
+            None
+        );
+        // Control absent from bound list.
+        assert_eq!(
+            vector_icon_for(Some(&bound), &[PadControl::RightTrigger]),
+            None
+        );
+        // Empty and multi-control prompts never use single-icon vector shapes.
+        assert_eq!(vector_icon_for(Some(&bound), &[]), None);
+        assert_eq!(
+            vector_icon_for(Some(&bound), &[PadControl::Y, PadControl::B]),
+            None
+        );
+        // Stand-in pad fallback (`bound = None`) uses keyboard keys only, not mouse/Space.
+        assert_eq!(vector_icon_for(None, &[PadControl::A]), None);
+        assert_eq!(vector_icon_for(None, &[PadControl::RightTrigger]), None);
     }
 }
